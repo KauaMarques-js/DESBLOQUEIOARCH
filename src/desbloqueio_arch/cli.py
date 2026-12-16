@@ -446,14 +446,37 @@ def cmd_recognize(args: argparse.Namespace) -> int:
             allow_download=False,
         ) as cam:
             log.info("Webcam /dev/video%d aberta.", cfg.camera.device_index)
+            last_frame = None
+            last_detections = []
+            last_status = None
             while not stop:
                 loop_start = time.monotonic()
-                if timeout > 0 and (loop_start - started_at) >= timeout:
-                    log.info(
-                        "Timeout da câmera (%.0fs) atingido sem gesto válido. Desligando câmera.",
-                        timeout,
-                    )
-                    return 2
+                remaining: float | None = None
+                if timeout > 0:
+                    remaining = max(0.0, timeout - (loop_start - started_at))
+                    if remaining <= 0.0:
+                        log.info(
+                            "Timeout da câmera (%.0fs) atingido sem gesto válido. Desligando câmera.",
+                            timeout,
+                        )
+                        if (
+                            cfg.system.lockscreen_preview
+                            and last_frame is not None
+                            and last_status is not None
+                        ):
+                            try:
+                                preview_img = render_lockscreen_preview(
+                                    last_frame,
+                                    last_detections,
+                                    last_status,
+                                    cfg,
+                                    remaining_seconds=0.0,
+                                )
+                                write_preview_frame(preview_img)
+                                time.sleep(0.35)
+                            except Exception:
+                                pass
+                        return 2
 
                 frame, detections = cam.read()
                 if frame is None:
@@ -462,11 +485,18 @@ def cmd_recognize(args: argparse.Namespace) -> int:
 
                 poses = [d.signature for d in detections]
                 status = matcher.update(poses, now=loop_start)
+                last_frame = frame
+                last_detections = detections
+                last_status = status
 
                 if cfg.system.lockscreen_preview:
                     try:
                         preview_img = render_lockscreen_preview(
-                            frame, detections, status, cfg
+                            frame,
+                            detections,
+                            status,
+                            cfg,
+                            remaining_seconds=remaining,
                         )
                         write_preview_frame(preview_img)
                     except Exception as exc:

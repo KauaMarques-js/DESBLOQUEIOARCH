@@ -124,8 +124,10 @@ def render_lockscreen_preview(
     status: "SequenceStatus",
     cfg: AppConfig,
     size: tuple[int, int] = (384, 288),
+    remaining_seconds: float | None = None,
 ) -> "np.ndarray":
-    """Desenha esqueleto dos 21 pontos + HUD compacto de passos e hold_time."""
+    """Desenha esqueleto dos 21 pontos + HUD compacto de passos, hold_time e contagem regressiva."""
+    import math
     import cv2
 
     from .vision import draw_hand_skeleton
@@ -147,6 +149,11 @@ def render_lockscreen_preview(
         sub = "Desbloqueando sessao..."
         title_color = (0, 255, 130)
         sub_color = (210, 255, 220)
+    elif remaining_seconds is not None and remaining_seconds <= 0.0:
+        title = "DESBLOQUEIOARCH"
+        sub = "Tempo esgotado - desligando camera..."
+        title_color = (90, 110, 255)
+        sub_color = (140, 160, 255)
     else:
         title = f"DESBLOQUEIOARCH  |  Passo {status.step_index + 1}/{status.total_steps}"
         if status.last_match is not None:
@@ -200,6 +207,47 @@ def render_lockscreen_preview(
     if fill_w > 0:
         bar_color = (0, 255, 130) if (matched_now or status.unlocked) else (0, 200, 255)
         cv2.rectangle(vis, (0, h - bar_h), (fill_w, h), bar_color, -1)
+
+    # Contador regressivo para desligamento da câmera (canto inferior direito, acima da barra)
+    if remaining_seconds is not None and not status.unlocked:
+        secs_left = max(0, int(math.ceil(remaining_seconds)))
+        if secs_left <= 5:
+            countdown_text = f"Fechando em {secs_left}s!"
+            text_color = (90, 105, 255)  # vermelho suave (BGR)
+            bg_color = (22, 20, 48)
+        elif secs_left <= 10:
+            countdown_text = f"Fecha em {secs_left}s"
+            text_color = (60, 215, 255)  # amarelo/âmbar (BGR)
+            bg_color = (20, 28, 36)
+        else:
+            countdown_text = f"Fecha em {secs_left}s"
+            text_color = (225, 230, 240)
+            bg_color = (18, 20, 26)
+
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        font_scale = 0.48
+        thickness = 1
+        (tw, th), _ = cv2.getTextSize(countdown_text, font, font_scale, thickness)
+        pad_x, pad_y = 9, 5
+        x2 = w - 8
+        y2 = h - bar_h - 6
+        x1 = max(8, x2 - tw - 2 * pad_x)
+        y1 = max(60, y2 - th - 2 * pad_y)
+
+        badge_overlay = vis.copy()
+        cv2.rectangle(badge_overlay, (x1, y1), (x2, y2), bg_color, -1)
+        cv2.addWeighted(badge_overlay, 0.82, vis, 0.18, 0, vis)
+        cv2.rectangle(vis, (x1, y1), (x2, y2), text_color, 1, cv2.LINE_AA)
+        cv2.putText(
+            vis,
+            countdown_text,
+            (x1 + pad_x, y2 - pad_y),
+            font,
+            font_scale,
+            text_color,
+            thickness,
+            cv2.LINE_AA,
+        )
 
     return vis
 
