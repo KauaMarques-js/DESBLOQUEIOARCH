@@ -1,0 +1,30 @@
+post_install() {
+  cat <<'EOF'
+==> DESBLOQUEIOARCH instalado com sucesso!
+==> Próximos passos (rode como seu usuário normal, SEM sudo):
+    1. Cadastre seu gesto (ou sequência):
+       desbloqueio-arch enroll
+    2. Teste o reconhecimento em tempo real:
+       desbloqueio-arch test
+    3. Ative o daemon para iniciar junto com o bloqueio de tela do sistema:
+       systemctl --user daemon-reload
+       systemctl --user enable --now desbloqueio-arch.service
+    4. Verifique o status:
+       desbloqueio-arch status
+EOF
+}
+
+post_upgrade() {
+  cat <<'EOF'
+==> DESBLOQUEIOARCH atualizado. Reinicie o serviço do usuário se estiver ativo:
+    systemctl --user daemon-reload
+    systemctl --user restart desbloqueio-arch.service
+EOF
+}
+
+pre_remove() {
+  cat <<'EOF'
+==> Lembre-se de desativar o serviço do usuário se estiver habilitado:
+    systemctl --user disable --now desbloqueio-arch.service
+EOF
+}

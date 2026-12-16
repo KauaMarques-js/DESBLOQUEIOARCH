@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "desbloqueio-arch"
+version = "0.1.0"
+description = "Desbloqueio de sessão no Arch Linux via geometria customizada de gestos da mão"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [
+  { name = "Kaua Marques" }
+]
+dependencies = [
+  "numpy>=1.24",
+  "opencv-python>=4.8",
+  "dbus-next>=0.2.3",
+  "mediapipe>=0.10.14",
+]
+
+[project.scripts]
+desbloqueio-arch = "desbloqueio_arch.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/KauaMarques-js/DESBLOQUEIOARCH"
+Repository = "https://github.com/KauaMarques-js/DESBLOQUEIOARCH"
+
+[tool.setuptools.packages.find]
+where = ["src"]

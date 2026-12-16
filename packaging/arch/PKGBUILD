@@ -1,0 +1,83 @@
+# Maintainer: Kaua Marques <https://github.com/KauaMarques-js/DESBLOQUEIOARCH>
+pkgname=desbloqueio-arch
+pkgver=0.1.0
+pkgrel=3
+pkgdesc="Desbloqueio de sessão no Arch Linux via geometria customizada de gestos da mão"
+arch=('x86_64')
+url="https://github.com/KauaMarques-js/DESBLOQUEIOARCH"
+license=('MIT')
+options=('!debug' '!strip')
+depends=(
+  'python'
+  'python-opencv'
+  'python-numpy'
+  'python-dbus-next'
+  'systemd'
+)
+makedepends=(
+  'python-build'
+  'python-installer'
+  'python-wheel'
+  'python-setuptools'
+  'python-pip'
+)
+install="${pkgname}.install"
+source=(
+  "hand_landmarker.task::https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+)
+noextract=('hand_landmarker.task')
+sha256sums=('SKIP')
+
+prepare() {
+  local repo_root
+  repo_root="$(cd "$startdir/../.." && pwd)"
+  rm -rf "$srcdir/build-src"
+  mkdir -p "$srcdir/build-src"
+  cp -a "$repo_root/pyproject.toml" "$repo_root/README.md" "$repo_root/LICENSE" \
+        "$repo_root/config.example.toml" "$repo_root/src" "$repo_root/systemd" \
+        "$srcdir/build-src/"
+}
+
+build() {
+  cd "$srcdir/build-src"
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "$srcdir/build-src"
+
+  # Instala o pacote Python principal no site-packages do sistema
+  python -m installer --destdir="$pkgdir" dist/*.whl
+
+  # Instala o MediaPipe em diretório vendor isolado (o pacote prioriza opencv/numpy nativos do Arch)
+  install -dm755 "$pkgdir/usr/lib/$pkgname/vendor"
+  python -m pip install \
+    --break-system-packages \
+    --no-user \
+    --no-warn-script-location \
+    --disable-pip-version-check \
+    --target="$pkgdir/usr/lib/$pkgname/vendor" \
+    mediapipe
+
+  # Remove cópias redundantes de opencv/numpy do vendor para usar as libs nativas do Arch (Wayland/Qt6)
+  rm -rf "$pkgdir/usr/lib/$pkgname/vendor/cv2" \
+         "$pkgdir/usr/lib/$pkgname/vendor/opencv_contrib_python"* \
+         "$pkgdir/usr/lib/$pkgname/vendor/opencv_python"* \
+         "$pkgdir/usr/lib/$pkgname/vendor/numpy" \
+         "$pkgdir/usr/lib/$pkgname/vendor/numpy"* \
+         "$pkgdir/usr/lib/$pkgname/vendor/bin"
+
+  # Modelo MediaPipe HandLandmarker (100% offline em tempo de execução)
+  install -Dm644 "$srcdir/hand_landmarker.task" \
+    "$pkgdir/usr/share/$pkgname/hand_landmarker.task"
+
+  # Serviço systemd --user (sobe automaticamente com a sessão gráfica KDE/Hyprland)
+  install -Dm644 systemd/desbloqueio-arch.service \
+    "$pkgdir/usr/lib/systemd/user/desbloqueio-arch.service"
+
+  # Exemplo de configuração e licença
+  install -Dm644 config.example.toml \
+    "$pkgdir/usr/share/$pkgname/config.example.toml"
+  install -Dm644 LICENSE \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

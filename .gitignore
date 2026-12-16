@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+pkg/
+packaging/arch/src/
+packaging/arch/pkg/
+packaging/arch/*.pkg.tar.*
+packaging/arch/hand_landmarker.task
+src/*.egg-info/
+*.pkg.tar.zst
+*.pkg.tar.xz
+hand_landmarker.task
+.pytest_cache/

@@ -1,0 +1,21 @@
+[camera]
+device_index = 0
+fps = 15
+timeout_seconds = 30          # Desliga a câmera se ninguém aparecer em 30s (0 = sem limite)
+width = 640
+height = 480
+mirror = true
+
+[matching]
+max_landmark_error = 0.14     # Tolerância dos 21 pontos normalizados (menor = mais rígido)
+max_angle_error_deg = 18.0    # Tolerância média dos ângulos das juntas em graus
+hold_time_seconds = 0.4       # Tempo que precisa manter a pose estável
+sequence_timeout_seconds = 5.0
+check_handedness = false      # true exige a mesma mão (Left/Right) cadastrada
+min_detection_confidence = 0.6
+min_tracking_confidence = 0.6
+
+[system]
+unlock_command = "loginctl unlock-session"
+model_path = ""               # Vazio = detecta automaticamente /usr/share/desbloqueio-arch/hand_landmarker.task
+lockscreen_preview = true     # Atualiza preview em RAM (/dev/shm) para o overlay da tela de bloqueio do KDE

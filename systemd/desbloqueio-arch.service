@@ -1,0 +1,15 @@
+[Unit]
+Description=DESBLOQUEIOARCH - Desbloqueio por gestos da mao
+Documentation=https://github.com/KauaMarques-js/DESBLOQUEIOARCH
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/desbloqueio-arch daemon
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target
