@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from .geometry import HAND_CONNECTIONS, PoseSignature, extract_pose_signature
+from .gestures import GestureClassification, classify_gesture
 from .storage import CameraConfig, MatchingConfig, get_data_dir, resolve_model_path
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ class HandDetection:
     signature: PoseSignature
     handedness: str
     score: float
+    gesture: GestureClassification
 
 
 def ensure_model_file(configured_path: str = "", allow_download: bool = False) -> Path:
@@ -80,15 +82,21 @@ def draw_hand_skeleton(
             radius = 5 if idx in (0, 4, 8, 12, 16, 20) else 3
             cv2.circle(out, pt, radius, point_color, -1, cv2.LINE_AA)
 
-        # Rótulo da mão detectada próximo ao pulso
+        # Rótulo do gesto reconhecido próximo ao pulso
         wrist_x, wrist_y = pixels[0]
+        if det.gesture.gesture_id is not None:
+            tag = det.gesture.label
+            tag_color = (0, 255, 130)
+        else:
+            tag = f"{det.handedness}"
+            tag_color = (220, 225, 235)
         cv2.putText(
             out,
-            f"{det.handedness} ({det.score:.0%})",
-            (max(8, wrist_x - 30), min(height - 10, wrist_y + 24)),
+            tag,
+            (max(8, wrist_x - 36), min(height - 10, wrist_y + 24)),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.55,
-            (255, 255, 255),
+            0.62,
+            tag_color,
             2,
             cv2.LINE_AA,
         )
@@ -162,7 +170,9 @@ class HandDetector:
             )
 
     def detect(self, frame_bgr: np.ndarray) -> list[HandDetection]:
-        """Extrai as mãos e assinaturas geométricas de um frame BGR."""
+        """Extrai as mãos, gestos padronizados e assinaturas geométricas de um frame BGR."""
+        h, w = frame_bgr.shape[:2]
+        aspect_ratio = float(w) / float(max(1, h))
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         detections: list[HandDetection] = []
 
@@ -189,12 +199,14 @@ class HandDetector:
                     label = str(top.category_name or "Any")
                     score = float(top.score)
                 sig = extract_pose_signature(raw, handedness=label)
+                gesture = classify_gesture(raw, aspect_ratio=aspect_ratio)
                 detections.append(
                     HandDetection(
                         raw_landmarks=raw,
                         signature=sig,
                         handedness=label,
                         score=score,
+                        gesture=gesture,
                     )
                 )
         elif self._mode == "solutions" and self._legacy_hands is not None:
@@ -213,12 +225,14 @@ class HandDetector:
                         label = str(cls.label or "Any")
                         score = float(cls.score)
                     sig = extract_pose_signature(raw, handedness=label)
+                    gesture = classify_gesture(raw, aspect_ratio=aspect_ratio)
                     detections.append(
                         HandDetection(
                             raw_landmarks=raw,
                             signature=sig,
                             handedness=label,
                             score=score,
+                            gesture=gesture,
                         )
                     )
 

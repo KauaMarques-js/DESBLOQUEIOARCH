@@ -1,4 +1,4 @@
-"""Interface de linha de comando do DESBLOQUEIOARCH (enroll, test, daemon, status)."""
+"""Interface de linha de comando do DESBLOQUEIOARCH (enroll, test, gestos, daemon, status)."""
 
 from __future__ import annotations
 
@@ -12,15 +12,22 @@ import sys
 import time
 
 from . import __version__
-from .geometry import PoseSignature, SequenceMatcher, average_poses
+from .geometry import SequenceMatcher
+from .gestures import (
+    GESTURE_CATALOG,
+    GestureSequenceMatcher,
+    GestureStep,
+    gesture_label,
+    resolve_gesture_id,
+)
 from .storage import (
     ensure_default_config,
     get_config_path,
     get_gestures_path,
     load_config,
-    load_gestures,
+    load_profile,
     resolve_model_path,
-    save_gestures,
+    save_gesture_sequence,
 )
 from .unlocker import resolve_graphical_session_id
 
@@ -43,7 +50,7 @@ def _draw_hud_panel(frame, lines: list[tuple[str, tuple[int, int, int]]]) -> Non
     panel_h = 18 + len(lines) * 26
     overlay = frame.copy()
     cv2.rectangle(overlay, (8, 8), (w - 8, min(h - 8, panel_h)), (20, 20, 25), -1)
-    cv2.addWeighted(overlay, 0.72, frame, 0.28, 0, frame)
+    cv2.addWeighted(overlay, 0.76, frame, 0.24, 0, frame)
 
     y = 32
     for text, color in lines:
@@ -52,7 +59,7 @@ def _draw_hud_panel(frame, lines: list[tuple[str, tuple[int, int, int]]]) -> Non
             text,
             (18, y),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.58,
+            0.56,
             color,
             2,
             cv2.LINE_AA,
@@ -114,34 +121,60 @@ def _prepare_opencv_gui_env() -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 
+def cmd_gestos(_args: argparse.Namespace) -> int:
+    print("=== DESBLOQUEIOARCH — Gestos Padronizados Disponiveis ===\n")
+    for info in GESTURE_CATALOG.values():
+        print(f"  {info.id:<12} ({info.label:<10})  - {info.description}")
+    print("\nExemplos de cadastro rapido sem abrir camera:")
+    print("  desbloqueio-arch enroll --gestos joia ok")
+    print("  desbloqueio-arch enroll --gestos joia paz ok punho")
+    print("\nOu cadastre visualmente pela webcam:")
+    print("  desbloqueio-arch enroll")
+    return 0
+
+
 def cmd_enroll(args: argparse.Namespace) -> int:
+    cfg_path = ensure_default_config(overwrite=False)
+
+    # Modo direto pelo terminal (--gestos joia ok paz): instantâneo, sem abrir câmera!
+    if args.gestos:
+        steps: list[GestureStep] = []
+        for idx, raw_name in enumerate(args.gestos, start=1):
+            try:
+                gid = resolve_gesture_id(raw_name)
+            except ValueError as exc:
+                print(f"Erro: {exc}", file=sys.stderr)
+                return 1
+            steps.append(GestureStep(gesture=gid, name=f"passo_{idx}"))
+        saved_path = save_gesture_sequence(steps)
+        seq_str = " -> ".join(gesture_label(s.gesture) for s in steps)
+        print(f"[SUCESSO] Sequencia salva em: {saved_path}")
+        print(f"Passos ({len(steps)}): {seq_str}")
+        print("Teste agora com: desbloqueio-arch test")
+        return 0
+
     _prepare_opencv_gui_env()
     import cv2
 
     from .vision import HandCamera, draw_hand_skeleton
 
-    cfg_path = ensure_default_config(overwrite=False)
     cfg = load_config(cfg_path)
     if args.camera is not None:
         cfg.camera.device_index = args.camera
 
-    samples_target = max(3, int(args.samples))
-    handedness_mode = args.handedness  # "Auto", "Any", "Left", "Right"
-
-    recorded: list[PoseSignature] = []
-    capturing = False
-    capture_buffer: list[PoseSignature] = []
-    status_msg = "Faca a pose desejada e pressione ESPACO para capturar."
+    recorded: list[GestureStep] = []
+    status_msg = "Faca um gesto padronizado (joia, ok, paz...) e aperte ESPACO."
     status_color = (230, 230, 230)
 
-    print("=== DESBLOQUEIOARCH — Cadastro de Gesto ===")
-    print(f"Camera: /dev/video{cfg.camera.device_index} | Amostras/pose: {samples_target}")
+    print("=== DESBLOQUEIOARCH — Cadastro de Gestos Padronizados ===")
+    print(f"Camera: /dev/video{cfg.camera.device_index}")
+    print("Gestos reconhecidos: " + ", ".join(GESTURE_CATALOG.keys()))
     print("Atalhos na janela:")
-    print("  [ESPACO] Capturar pose atual (pode repetir para criar sequencia)")
-    print("  [ENTER]  Salvar e sair")
-    print("  [R]      Limpar poses capturadas")
-    print("  [H]      Alternar filtro de mao (Auto / Any)")
-    print("  [Q/ESC]  Cancelar")
+    print("  [ESPACO]    Adicionar o gesto detectado agora a sequencia")
+    print("  [BACKSPACE] Remover ultimo gesto adicionado")
+    print("  [ENTER]     Salvar sequencia e sair")
+    print("  [R]         Limpar toda a sequencia")
+    print("  [Q/ESC]     Cancelar")
 
     window_name = "DESBLOQUEIOARCH - Enroll"
     try:
@@ -157,51 +190,38 @@ def cmd_enroll(args: argparse.Namespace) -> int:
                     time.sleep(0.02)
                     continue
 
-                vis = draw_hand_skeleton(frame, detections)
+                detected_ids = [
+                    d.gesture.gesture_id
+                    for d in detections
+                    if d.gesture.gesture_id is not None
+                ]
+                current_gid = detected_ids[0] if detected_ids else None
+                line_color = (0, 255, 130) if current_gid is not None else (0, 200, 255)
+                vis = draw_hand_skeleton(frame, detections, line_color=line_color)
 
-                if capturing:
-                    if detections:
-                        # Usa a mão com maior confiança no frame.
-                        best_det = max(detections, key=lambda d: d.score)
-                        capture_buffer.append(best_det.signature)
-                        status_msg = (
-                            f"Capturando passo_{len(recorded) + 1}: "
-                            f"{len(capture_buffer)}/{samples_target} frames..."
-                        )
-                        status_color = (0, 220, 255)
-                        if len(capture_buffer) >= samples_target:
-                            step_name = f"passo_{len(recorded) + 1}"
-                            forced_hand = None if handedness_mode == "Auto" else handedness_mode
-                            avg = average_poses(
-                                capture_buffer,
-                                name=step_name,
-                                handedness=forced_hand,
-                            )
-                            recorded.append(avg)
-                            capturing = False
-                            capture_buffer.clear()
-                            status_msg = (
-                                f"{step_name} salvo ({avg.handedness})! "
-                                "ESPACO p/ outro passo ou ENTER p/ finalizar."
-                            )
-                            status_color = (0, 240, 120)
-                            print(f"[OK] {step_name} capturado (mao: {avg.handedness}).")
-                            if args.steps and len(recorded) >= args.steps:
-                                break
-                    else:
-                        status_msg = "Mao perdida durante captura! Mantenha a mao visivel."
-                        status_color = (0, 120, 255)
+                if current_gid is not None:
+                    live_text = f"Detectado agora: {gesture_label(current_gid)} ({current_gid})"
+                    live_color = (0, 255, 130)
+                elif detections:
+                    live_text = "Mao visivel, mas pose nao reconhecida ainda..."
+                    live_color = (80, 210, 255)
+                else:
+                    live_text = "Mostre a mao para a camera..."
+                    live_color = (180, 185, 195)
+
+                if recorded:
+                    seq_preview = " -> ".join(gesture_label(s.gesture) for s in recorded)
+                    seq_line = f"Sequencia ({len(recorded)}): {seq_preview}"
+                else:
+                    seq_line = "Sequencia (0): vazia"
 
                 hud_lines = [
-                    (
-                        f"Passos gravados: {len(recorded)} | Mao: {handedness_mode} | "
-                        f"Maos na tela: {len(detections)}",
-                        (255, 255, 255),
-                    ),
+                    (live_text, live_color),
+                    (seq_line, (255, 255, 255)),
                     (status_msg, status_color),
                     (
-                        "[ESPACO] Capturar  [ENTER] Salvar  [R] Reset  [H] Mao  [Q] Sair",
-                        (180, 200, 220),
+                        "[ESPACO] Add  [BACKSPACE] Desfazer  [ENTER] Salvar  [R] Limpar  [Q] Sair",
+                        (175, 195, 215),
                     ),
                 ]
                 _draw_hud_panel(vis, hud_lines)
@@ -213,39 +233,49 @@ def cmd_enroll(args: argparse.Namespace) -> int:
                     recorded.clear()
                     break
                 if key == ord(" "):
-                    if not capturing:
-                        if not detections:
-                            status_msg = "Nenhuma mao detectada! Posicione a mao na camera."
-                            status_color = (0, 80, 255)
-                        else:
-                            capturing = True
-                            capture_buffer.clear()
+                    if current_gid is None:
+                        status_msg = "Nenhum gesto reconhecido! Ajuste a mao (ex: joia, ok, paz)."
+                        status_color = (70, 110, 255)
+                    else:
+                        step = GestureStep(
+                            gesture=current_gid, name=f"passo_{len(recorded) + 1}"
+                        )
+                        recorded.append(step)
+                        status_msg = (
+                            f"+ {gesture_label(current_gid)} adicionado! "
+                            "ESPACO p/ mais passos ou ENTER p/ salvar."
+                        )
+                        status_color = (0, 255, 130)
+                        print(f"[OK] passo_{len(recorded)}: {gesture_label(current_gid)} ({current_gid})")
+                        if args.steps and len(recorded) >= args.steps:
+                            break
+                elif key in (8, 127):  # BACKSPACE
+                    if recorded:
+                        removed = recorded.pop()
+                        status_msg = f"Removido: {gesture_label(removed.gesture)}"
+                        status_color = (60, 215, 255)
                 elif key in (13, 10):  # ENTER
                     if recorded:
                         break
-                    status_msg = "Capture pelo menos 1 pose com ESPACO antes de salvar."
-                    status_color = (0, 140, 255)
+                    status_msg = "Adicione pelo menos 1 gesto com ESPACO antes de salvar."
+                    status_color = (60, 180, 255)
                 elif key in (ord("r"), ord("R")):
                     recorded.clear()
-                    capture_buffer.clear()
-                    capturing = False
-                    status_msg = "Poses resetadas. Pressione ESPACO para capturar passo_1."
-                    status_color = (0, 220, 255)
-                elif key in (ord("h"), ord("H")):
-                    handedness_mode = "Any" if handedness_mode != "Any" else "Auto"
-                    status_msg = f"Modo de mao alterado para: {handedness_mode}"
-                    status_color = (220, 220, 100)
+                    status_msg = "Sequencia limpa. Faca um gesto e pressione ESPACO."
+                    status_color = (60, 215, 255)
     finally:
         cv2.destroyAllWindows()
 
     if not recorded:
-        print("Nenhuma pose cadastrada.")
+        print("Nenhum gesto cadastrado.")
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(1)
 
-    saved_path = save_gestures(recorded)
-    print(f"\n[SUCESSO] {len(recorded)} pose(s) salva(s) em: {saved_path}")
+    saved_path = save_gesture_sequence(recorded)
+    seq_str = " -> ".join(gesture_label(s.gesture) for s in recorded)
+    print(f"\n[SUCESSO] {len(recorded)} gesto(s) salvo(s) em: {saved_path}")
+    print(f"Sequencia: {seq_str}")
     print("Teste agora com: desbloqueio-arch test")
     sys.stdout.flush()
     sys.stderr.flush()
@@ -265,21 +295,31 @@ def cmd_test(args: argparse.Namespace) -> int:
         cfg.camera.device_index = args.camera
 
     try:
-        sequence = load_gestures()
+        profile = load_profile()
     except Exception as exc:
         print(f"Erro: {exc}", file=sys.stderr)
         return 1
 
-    matcher = SequenceMatcher(
-        sequence=sequence,
-        max_landmark_error=cfg.matching.max_landmark_error,
-        max_angle_error_deg=cfg.matching.max_angle_error_deg,
-        hold_time_seconds=cfg.matching.hold_time_seconds,
-        sequence_timeout_seconds=cfg.matching.sequence_timeout_seconds,
-        check_handedness=cfg.matching.check_handedness,
-    )
-
-    print(f"=== DESBLOQUEIOARCH — Teste em Tempo Real ({len(sequence)} passo(s)) ===")
+    if profile.mode == "gestures":
+        matcher = GestureSequenceMatcher(
+            sequence=profile.gesture_steps,
+            hold_time_seconds=cfg.matching.hold_time_seconds,
+            sequence_timeout_seconds=cfg.matching.sequence_timeout_seconds,
+        )
+        seq_desc = " -> ".join(gesture_label(s.gesture) for s in profile.gesture_steps)
+        print(f"=== DESBLOQUEIOARCH — Teste em Tempo Real [{seq_desc}] ===")
+    else:
+        matcher = SequenceMatcher(
+            sequence=profile.landmark_poses,
+            max_landmark_error=cfg.matching.max_landmark_error,
+            max_angle_error_deg=cfg.matching.max_angle_error_deg,
+            hold_time_seconds=cfg.matching.hold_time_seconds,
+            sequence_timeout_seconds=cfg.matching.sequence_timeout_seconds,
+            check_handedness=cfg.matching.check_handedness,
+        )
+        print(
+            f"=== DESBLOQUEIOARCH — Teste em Tempo Real ({profile.step_count} pose(s) legado) ==="
+        )
     print("Pressione Q ou ESC para sair, R para resetar a sequencia.")
 
     window_name = "DESBLOQUEIOARCH - Test"
@@ -299,8 +339,14 @@ def cmd_test(args: argparse.Namespace) -> int:
                     time.sleep(0.02)
                     continue
 
-                poses = [d.signature for d in detections]
-                status = matcher.update(poses, now=now)
+                if profile.mode == "gestures":
+                    detected_ids = [d.gesture.gesture_id for d in detections]
+                    status = matcher.update(detected_ids, now=now)
+                    is_match_now = status.is_match
+                else:
+                    poses = [d.signature for d in detections]
+                    status = matcher.update(poses, now=now)
+                    is_match_now = bool(status.last_match and status.last_match.is_match)
 
                 if status.unlocked:
                     if unlocked_at is None:
@@ -311,13 +357,20 @@ def cmd_test(args: argparse.Namespace) -> int:
                         unlocked_at = None
 
                 if args.no_gui:
-                    if status.last_match:
+                    if profile.mode == "gestures":
+                        print(
+                            f"\rPasso {status.step_index + 1}/{status.total_steps}: "
+                            f"Esperado={status.expected_label:<10} "
+                            f"| Vendo={status.detected_label:<10} "
+                            f"| Hold={status.hold_progress * 100:4.0f}%   ",
+                            end="",
+                            flush=True,
+                        )
+                    elif status.last_match:
                         m = status.last_match
                         print(
                             f"\rPasso {status.step_index + 1}/{status.total_steps} "
                             f"| Match: {m.score_percent:5.1f}% "
-                            f"| lm_err={m.landmark_error:.3f} "
-                            f"| ang_err={m.angle_error_deg:5.1f}deg "
                             f"| hold={status.hold_progress * 100:4.0f}%   ",
                             end="",
                             flush=True,
@@ -325,13 +378,35 @@ def cmd_test(args: argparse.Namespace) -> int:
                     time.sleep(1.0 / max(1, cfg.camera.fps))
                     continue
 
-                line_color = (0, 255, 100) if (status.last_match and status.last_match.is_match) else (0, 200, 255)
+                line_color = (0, 255, 120) if (is_match_now or status.unlocked) else (0, 200, 255)
                 vis = draw_hand_skeleton(frame, detections, line_color=line_color)
 
                 if status.unlocked:
                     hud = [
                         ("MATCH! SESSAO SERIA DESBLOQUEADA!", (0, 255, 120)),
                         ("Resetando em 2 segundos...", (220, 255, 220)),
+                    ]
+                elif profile.mode == "gestures":
+                    step_line = (
+                        f"Passo {status.step_index + 1}/{status.total_steps}: "
+                        f"Faca [{status.expected_label}]  |  Hold: {status.hold_progress * 100:3.0f}%"
+                    )
+                    if status.waiting_release:
+                        det_line = "Abaixe ou troque a mao brevemente para repetir..."
+                        det_color = (60, 215, 255)
+                    elif status.is_match:
+                        det_line = f"Vendo: {status.detected_label}  (CONFIRMANDO!)"
+                        det_color = (0, 255, 120)
+                    elif status.detected_gesture is not None:
+                        det_line = f"Vendo agora: {status.detected_label}"
+                        det_color = (100, 215, 255)
+                    else:
+                        det_line = "Mostre o gesto para a camera..."
+                        det_color = (185, 190, 200)
+                    hud = [
+                        (step_line, (255, 255, 255)),
+                        (det_line, det_color),
+                        ("[R] Resetar sequencia   [Q/ESC] Sair", (170, 190, 210)),
                     ]
                 else:
                     m = status.last_match
@@ -345,7 +420,6 @@ def cmd_test(args: argparse.Namespace) -> int:
                     else:
                         metric_line = "Mostre a mao cadastrada para a camera..."
                         metric_color = (180, 180, 180)
-
                     hud = [
                         (
                             f"Passo {status.step_index + 1}/{status.total_steps}: {status.step_name} "
@@ -420,19 +494,26 @@ def cmd_recognize(args: argparse.Namespace) -> int:
 
     cfg = load_config()
     try:
-        sequence = load_gestures()
+        profile = load_profile()
     except Exception as exc:
         log.error("Não foi possível carregar gestos cadastrados: %s", exc)
         return 1
 
-    matcher = SequenceMatcher(
-        sequence=sequence,
-        max_landmark_error=cfg.matching.max_landmark_error,
-        max_angle_error_deg=cfg.matching.max_angle_error_deg,
-        hold_time_seconds=cfg.matching.hold_time_seconds,
-        sequence_timeout_seconds=cfg.matching.sequence_timeout_seconds,
-        check_handedness=cfg.matching.check_handedness,
-    )
+    if profile.mode == "gestures":
+        matcher = GestureSequenceMatcher(
+            sequence=profile.gesture_steps,
+            hold_time_seconds=cfg.matching.hold_time_seconds,
+            sequence_timeout_seconds=cfg.matching.sequence_timeout_seconds,
+        )
+    else:
+        matcher = SequenceMatcher(
+            sequence=profile.landmark_poses,
+            max_landmark_error=cfg.matching.max_landmark_error,
+            max_angle_error_deg=cfg.matching.max_angle_error_deg,
+            hold_time_seconds=cfg.matching.hold_time_seconds,
+            sequence_timeout_seconds=cfg.matching.sequence_timeout_seconds,
+            check_handedness=cfg.matching.check_handedness,
+        )
 
     frame_interval = 1.0 / max(1, cfg.camera.fps)
     started_at = time.monotonic()
@@ -483,8 +564,13 @@ def cmd_recognize(args: argparse.Namespace) -> int:
                     time.sleep(0.05)
                     continue
 
-                poses = [d.signature for d in detections]
-                status = matcher.update(poses, now=loop_start)
+                if profile.mode == "gestures":
+                    detected_ids = [d.gesture.gesture_id for d in detections]
+                    status = matcher.update(detected_ids, now=loop_start)
+                else:
+                    poses = [d.signature for d in detections]
+                    status = matcher.update(poses, now=loop_start)
+
                 last_frame = frame
                 last_detections = detections
                 last_status = status
@@ -566,7 +652,9 @@ def cmd_lockscreen_overlay(args: argparse.Namespace) -> int:
 
     dest = install_kde_overlay()
     print(f"Overlay da tela de bloqueio do KDE instalado em: {dest}")
-    print("Na proxima vez que bloquear a tela (Meta+L), o preview da camera aparecera no canto inferior direito.")
+    print(
+        "Na proxima vez que bloquear a tela (Meta+L), o preview da camera aparecera no canto inferior direito."
+    )
     return 0
 
 
@@ -583,12 +671,22 @@ def cmd_status(_args: argparse.Namespace) -> int:
     print(f"  Config:       {cfg_path} ({'OK' if cfg_path.exists() else 'usando padrao'})")
     if gestures_path.exists():
         try:
-            seq = load_gestures(gestures_path)
-            print(f"  Gestos:       {gestures_path} ({len(seq)} passo(s))")
+            profile = load_profile(gestures_path)
+            if profile.mode == "gestures":
+                seq_str = " -> ".join(
+                    gesture_label(s.gesture) for s in profile.gesture_steps
+                )
+                print(
+                    f"  Gestos:       {profile.step_count} passo(s) [{seq_str}]"
+                )
+            else:
+                print(
+                    f"  Gestos:       {profile.step_count} pose(s) (modo legado — rode 'desbloqueio-arch enroll' para gestos padronizados)"
+                )
         except Exception as exc:
             print(f"  Gestos:       ERRO ({exc})")
     else:
-        print(f"  Gestos:       NAO CADASTRADO (rode 'desbloqueio-arch enroll')")
+        print("  Gestos:       NAO CADASTRADO (rode 'desbloqueio-arch enroll')")
 
     print(
         f"  Camera:       {video_dev} ({'disponivel' if video_dev.exists() else 'nao encontrada'})"
@@ -623,30 +721,35 @@ def cmd_status(_args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="desbloqueio-arch",
-        description="Desbloqueio de sessao no Arch Linux por gestos customizados da mao.",
+        description="Desbloqueio de sessao no Arch Linux por gestos padronizados da mao.",
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    p_gestos = sub.add_parser(
+        "gestos", help="Lista todos os gestos padronizados suportados (joia, ok, paz, etc.)."
+    )
+    p_gestos.set_defaults(func=cmd_gestos)
+
     p_enroll = sub.add_parser(
-        "enroll", help="Abre a webcam para cadastrar 1 ou mais gestos em sequencia."
+        "enroll", help="Cadastra 1 ou mais gestos padronizados (via webcam ou --gestos)."
     )
     p_enroll.add_argument(
-        "--samples", type=int, default=10, help="Frames para media por pose (padrao: 10)."
+        "--gestos",
+        nargs="+",
+        metavar="GESTO",
+        help="Define a sequencia direto pelo terminal (ex: --gestos joia ok paz).",
     )
     p_enroll.add_argument(
-        "--steps", type=int, default=0, help="Finaliza automaticamente apos N passos (0 = manual)."
+        "--steps",
+        type=int,
+        default=0,
+        help="Finaliza automaticamente apos N passos na webcam (0 = manual).",
     )
     p_enroll.add_argument(
         "--camera", type=int, default=None, help="Indice da camera (/dev/videoN)."
-    )
-    p_enroll.add_argument(
-        "--handedness",
-        choices=["Auto", "Any", "Left", "Right"],
-        default="Auto",
-        help="Filtro de mao salvo na pose (padrao: Auto).",
     )
     p_enroll.set_defaults(func=cmd_enroll)
 
@@ -706,7 +809,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if argv is None and args.command in ("enroll", "test", "_recognize"):
+    needs_vision_env = (
+        argv is None
+        and (
+            args.command in ("test", "_recognize")
+            or (args.command == "enroll" and not args.gestos)
+        )
+    )
+    if needs_vision_env:
         _reexec_with_clean_env(args.command)
     return int(args.func(args))
 

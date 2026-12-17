@@ -23,7 +23,7 @@ class StorageTests(unittest.TestCase):
             cfg = load_config(cfg_file)
             self.assertEqual(cfg.camera.device_index, 0)
             self.assertEqual(cfg.camera.fps, 15)
-            self.assertEqual(cfg.matching.hold_time_seconds, 0.4)
+            self.assertEqual(cfg.matching.hold_time_seconds, 0.3)
             self.assertEqual(cfg.system.unlock_command, "loginctl unlock-session")
 
     def test_save_and_load_gestures_roundtrip(self) -> None:

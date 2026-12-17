@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 _VENDOR_DIR = Path("/usr/lib/desbloqueio-arch/vendor")
 if _VENDOR_DIR.is_dir():

@@ -1,9 +1,11 @@
 # DESBLOQUEIOARCH
 
-Utilitário leve, open-source e nativo para **Arch Linux** que desbloqueia a sessão gráfica (KDE Plasma 6 Wayland, Hyprland, Sway) usando **qualquer gesto ou sequência de gestos livres com a mão** capturados pela webcam.
+Utilitário leve, open-source e nativo para **Arch Linux** que desbloqueia a sessão gráfica (KDE Plasma 6 Wayland, Hyprland, Sway) usando **gestos padronizados da mão** (em 1 passo ou sequência de quantos passos você quiser) capturados pela webcam.
 
-- **Zero gestos pré-fixados:** extrai os 21 landmarks anatômicos da mão (MediaPipe Hands), normaliza translação/escala e calcula os 15 ângulos internos das juntas dos dedos.
-- **100% local e offline:** nenhuma imagem sai da RAM; apenas coordenadas matemáticas normalizadas são gravadas em `~/.config/desbloqueio-arch/gestos.json`.
+- **12 gestos padronizados reconhecidos na hora (qualquer mão, distância ou posição):**
+  `joia`, `deslike`, `ok`, `paz`, `mao_aberta`, `punho`, `apontar`, `tres`, `quatro`, `rock`, `eu_te_amo`, `shaka`.
+- **100% local e offline:** nenhuma imagem sai da RAM; apenas a sequência de gestos escolhida é gravada em `~/.config/desbloqueio-arch/gestos.json`.
+- **Overlay nativo na tela de bloqueio do KDE Plasma 6:** mostra o preview da câmera em `/dev/shm` com o esqueleto dos 21 pontos, o gesto esperado, os passos concluídos e a contagem regressiva de fechamento.
 - **Câmera sob demanda (0% CPU ocioso):** o daemon `systemd --user` dorme até receber o evento D-Bus de bloqueio (`org.freedesktop.ScreenSaver` no KDE Plasma / `org.freedesktop.login1` no Hyprland/Sway) e fecha `/dev/video0` imediatamente ao desbloquear ou após timeout.
 - **Seguro (sem alterar PAM):** desbloqueia via `loginctl unlock-session`. Sua senha normal continua funcionando sempre como fallback.
 
@@ -20,13 +22,17 @@ Isso instala as dependências oficiais do Arch (`python-opencv`, `python-numpy`,
 
 ## Como usar
 
-1. **Cadastre seu gesto (ou sequência de 2–3 poses):**
+1. **Veja os gestos disponíveis e cadastre sua sequência (1, 2, 3 ou mais passos):**
    ```bash
+   desbloqueio-arch gestos
+
+   # Opção A — direto pelo terminal (instantâneo):
+   desbloqueio-arch enroll --gestos joia ok paz
+
+   # Opção B — visualmente pela webcam:
    desbloqueio-arch enroll
    ```
-   - `ESPAÇO`: captura 10 frames e calcula a média da pose atual.
-   - `ENTER`: salva em `~/.config/desbloqueio-arch/gestos.json`.
-   - `R`: limpa e recomeça | `H`: alterna filtro de mão | `Q`/`ESC`: cancela.
+   *(Na webcam: `ESPAÇO` adiciona o gesto detectado, `BACKSPACE` desfaz o último, `ENTER` salva, `R` limpa.)*
 
 2. **Teste em tempo real:**
    ```bash

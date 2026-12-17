@@ -9,6 +9,7 @@ from pathlib import Path
 import tomllib
 
 from .geometry import PoseSignature
+from .gestures import GestureStep
 
 APP_NAME = "desbloqueio-arch"
 
@@ -22,11 +23,11 @@ height = 480
 mirror = true
 
 [matching]
-max_landmark_error = 0.14     # Tolerância dos 21 pontos normalizados (menor = mais rígido)
-max_angle_error_deg = 18.0    # Tolerância média dos ângulos das juntas em graus
-hold_time_seconds = 0.4       # Tempo que precisa manter a pose estável
-sequence_timeout_seconds = 5.0
-check_handedness = false      # true exige a mesma mão (Left/Right) cadastrada
+max_landmark_error = 0.14     # Tolerância dos 21 pontos normalizados (modo legado)
+max_angle_error_deg = 18.0    # Tolerância média dos ângulos das juntas (modo legado)
+hold_time_seconds = 0.3       # Tempo mantendo o gesto estável para confirmar
+sequence_timeout_seconds = 8.0
+check_handedness = false      # true exige a mesma mão (Left/Right) no modo legado
 min_detection_confidence = 0.6
 min_tracking_confidence = 0.6
 
@@ -51,8 +52,8 @@ class CameraConfig:
 class MatchingConfig:
     max_landmark_error: float = 0.14
     max_angle_error_deg: float = 18.0
-    hold_time_seconds: float = 0.4
-    sequence_timeout_seconds: float = 5.0
+    hold_time_seconds: float = 0.3
+    sequence_timeout_seconds: float = 8.0
     check_handedness: bool = False
     min_detection_confidence: float = 0.6
     min_tracking_confidence: float = 0.6
@@ -171,6 +172,70 @@ def load_config(path: Path | None = None) -> AppConfig:
         ),
     )
     return config
+
+
+@dataclass(frozen=True)
+class EnrolledProfile:
+    """Perfil de desbloqueio carregado de gestos.json (gestos padronizados v2 ou landmarks v1)."""
+
+    mode: str  # "gestures" ou "landmarks"
+    gesture_steps: list[GestureStep] = field(default_factory=list)
+    landmark_poses: list[PoseSignature] = field(default_factory=list)
+
+    @property
+    def step_count(self) -> int:
+        return len(self.gesture_steps) if self.mode == "gestures" else len(self.landmark_poses)
+
+
+def save_gesture_sequence(
+    sequence: list[GestureStep],
+    path: Path | None = None,
+) -> Path:
+    """Salva uma sequência de gestos padronizados em gestos.json (v2, permissão 0600)."""
+    if not sequence:
+        raise ValueError("Não é possível salvar uma sequência vazia.")
+
+    target = path or get_gestures_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "version": 2,
+        "mode": "gestures",
+        "sequence": [step.to_dict() for step in sequence],
+    }
+    target.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+    return target
+
+
+def load_profile(path: Path | None = None) -> EnrolledProfile:
+    """Carrega gestos.json detectando automaticamente modo padronizado (v2) ou landmarks (v1)."""
+    target = path or get_gestures_path()
+    if not target.exists():
+        raise FileNotFoundError(
+            f"Arquivo de gestos não encontrado em {target}. "
+            "Execute 'desbloqueio-arch enroll' primeiro."
+        )
+    raw = json.loads(target.read_text(encoding="utf-8"))
+    seq = raw.get("sequence", [])
+    if not seq:
+        raise ValueError(f"Nenhum gesto cadastrado em {target}.")
+
+    if raw.get("mode") == "gestures" or (isinstance(seq[0], dict) and "gesture" in seq[0]):
+        return EnrolledProfile(
+            mode="gestures",
+            gesture_steps=[GestureStep.from_dict(item) for item in seq],
+        )
+
+    return EnrolledProfile(
+        mode="landmarks",
+        landmark_poses=[PoseSignature.from_dict(item) for item in seq],
+    )
 
 
 def save_gestures(

@@ -1,8 +1,8 @@
 # Maintainer: Kaua Marques <https://github.com/KauaMarques-js/DESBLOQUEIOARCH>
 pkgname=desbloqueio-arch
-pkgver=0.1.0
-pkgrel=4
-pkgdesc="Desbloqueio de sessão no Arch Linux via geometria customizada de gestos da mão"
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Desbloqueio de sessão no Arch Linux por gestos padronizados da mão"
 arch=('x86_64')
 url="https://github.com/KauaMarques-js/DESBLOQUEIOARCH"
 license=('MIT')

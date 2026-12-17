@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "desbloqueio-arch"
-version = "0.1.0"
-description = "Desbloqueio de sessão no Arch Linux via geometria customizada de gestos da mão"
+version = "0.2.0"
+description = "Desbloqueio de sessão no Arch Linux por gestos padronizados da mão"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

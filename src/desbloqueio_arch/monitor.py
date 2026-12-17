@@ -18,7 +18,8 @@ from dbus_next.aio import MessageBus
 from dbus_next.message import Message
 
 from .cli import build_clean_vision_env
-from .storage import AppConfig, load_config, load_gestures
+from .gestures import gesture_label
+from .storage import AppConfig, load_config, load_profile
 from .unlocker import resolve_graphical_session_id, unlock_session
 
 logger = logging.getLogger(__name__)
@@ -47,10 +48,19 @@ class LockScreenMonitor:
                 pass
 
         try:
-            gestures = load_gestures()
-            logger.info(
-                "Daemon pronto com %d passo(s) cadastrado(s).", len(gestures)
-            )
+            profile = load_profile()
+            if profile.mode == "gestures":
+                seq_str = " -> ".join(gesture_label(s.gesture) for s in profile.gesture_steps)
+                logger.info(
+                    "Daemon pronto com %d gesto(s) padronizado(s): [%s].",
+                    profile.step_count,
+                    seq_str,
+                )
+            else:
+                logger.info(
+                    "Daemon pronto com %d pose(s) customizada(s).",
+                    profile.step_count,
+                )
         except Exception as exc:
             logger.warning(
                 "Nenhum gesto válido carregado ainda (%s). "

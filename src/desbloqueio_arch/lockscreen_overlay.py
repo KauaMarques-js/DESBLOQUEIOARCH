@@ -23,6 +23,7 @@ from .storage import AppConfig, get_preview_dir, get_preview_image_path
 if TYPE_CHECKING:
     import numpy as np
     from .geometry import SequenceStatus
+    from .gestures import GestureSequenceStatus
     from .vision import HandDetection
 
 logger = logging.getLogger(__name__)
@@ -121,7 +122,7 @@ Item {{
 def render_lockscreen_preview(
     frame_bgr: "np.ndarray",
     detections: list["HandDetection"],
-    status: "SequenceStatus",
+    status: "SequenceStatus | GestureSequenceStatus",
     cfg: AppConfig,
     size: tuple[int, int] = (384, 288),
     remaining_seconds: float | None = None,
@@ -132,7 +133,12 @@ def render_lockscreen_preview(
 
     from .vision import draw_hand_skeleton
 
-    matched_now = bool(status.last_match and status.last_match.is_match)
+    is_gesture_mode = hasattr(status, "expected_label")
+    if is_gesture_mode:
+        matched_now = bool(status.is_match)
+    else:
+        matched_now = bool(status.last_match and status.last_match.is_match)
+
     line_color = (0, 255, 130) if (matched_now or status.unlocked) else (0, 210, 255)
     vis = draw_hand_skeleton(frame_bgr, detections, line_color=line_color)
     vis = cv2.resize(vis, size, interpolation=cv2.INTER_AREA)
@@ -141,8 +147,8 @@ def render_lockscreen_preview(
 
     # Cabeçalho translúcido
     overlay = vis.copy()
-    cv2.rectangle(overlay, (0, 0), (w, 56), (16, 18, 24), -1)
-    cv2.addWeighted(overlay, 0.78, vis, 0.22, 0, vis)
+    cv2.rectangle(overlay, (0, 0), (w, 58), (16, 18, 24), -1)
+    cv2.addWeighted(overlay, 0.80, vis, 0.20, 0, vis)
 
     if status.unlocked:
         title = "GESTO CONFIRMADO!"
@@ -154,6 +160,21 @@ def render_lockscreen_preview(
         sub = "Tempo esgotado - desligando camera..."
         title_color = (90, 110, 255)
         sub_color = (140, 160, 255)
+    elif is_gesture_mode:
+        title = f"Passo {status.step_index + 1}/{status.total_steps}: {status.expected_label}"
+        title_color = (245, 248, 255)
+        if status.waiting_release:
+            sub = "Abaixe/troque a mao para repetir..."
+            sub_color = (60, 215, 255)
+        elif status.is_match:
+            sub = f"OK: {status.detected_label}  |  Segure: {status.hold_progress * 100:3.0f}%"
+            sub_color = (0, 255, 130)
+        elif status.detected_gesture is not None:
+            sub = f"Vendo: {status.detected_label}"
+            sub_color = (110, 215, 255)
+        else:
+            sub = "Mostre o gesto para a camera..."
+            sub_color = (195, 200, 210)
     else:
         title = f"DESBLOQUEIOARCH  |  Passo {status.step_index + 1}/{status.total_steps}"
         if status.last_match is not None:

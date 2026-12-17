@@ -7,11 +7,11 @@ height = 480
 mirror = true
 
 [matching]
-max_landmark_error = 0.14     # Tolerância dos 21 pontos normalizados (menor = mais rígido)
-max_angle_error_deg = 18.0    # Tolerância média dos ângulos das juntas em graus
-hold_time_seconds = 0.4       # Tempo que precisa manter a pose estável
-sequence_timeout_seconds = 5.0
-check_handedness = false      # true exige a mesma mão (Left/Right) cadastrada
+max_landmark_error = 0.14     # Tolerância dos 21 pontos normalizados (modo legado)
+max_angle_error_deg = 18.0    # Tolerância média dos ângulos das juntas (modo legado)
+hold_time_seconds = 0.3       # Tempo mantendo o gesto estável para confirmar
+sequence_timeout_seconds = 8.0
+check_handedness = false      # true exige a mesma mão (Left/Right) no modo legado
 min_detection_confidence = 0.6
 min_tracking_confidence = 0.6
 
